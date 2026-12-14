@@ -1,67 +1,48 @@
-import telebot
+"""Точка входу для запуску Telegram-бота «Перекурчик»."""
+
+from __future__ import annotations
+
+import logging
 import time
 
-from database.database import create_table
-from config import TOKEN, ADMIN_ID
+import telebot
 
-from handlers import (
-    start,
-    smoke,
-    info,
-    top,
-    promo,
-    inventory,
-    admin,
-    give,
-    support,
-    achievements,
-    help,
-)
-
-#test
-
-bot = telebot.TeleBot(TOKEN)
-
-create_table()
-
+from config import ADMIN_ID, require_token
 import database.database as db
-start.register(bot, db)
-smoke.register(bot, db)
-info.register(bot, db)
-top.register(bot, db)
-promo.register(bot, db)
-inventory.register(bot, db)
-give.register(bot, db)
-admin.register(bot, db, ADMIN_ID)
-support.register(bot, db)
-achievements.register(bot, db)
-help.register(bot, db)
+from handlers import register_handlers
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+)
+logger = logging.getLogger(__name__)
 
 
+def create_bot() -> telebot.TeleBot:
+    """Ініціалізує базу даних, екземпляр бота та реєструє обробники."""
+    token = require_token()
+    db.create_table()
 
-#Це має бути останнім!
-
-
-
-@bot.message_handler(func=lambda m: True)
-def other(message):
-    text = message.text.lower()
-
-    if "іді нахуй" in text and "@pitpivo69bot" in text:
-        bot.reply_to(message, "сам іді")
-
-    elif text == "іді нахуй":
-        bot.reply_to(message, "сам іді")
-
-    elif text == "id":
-        bot.reply_to(message, f"ID: {message.from_user.id}")
+    bot = telebot.TeleBot(token)
+    register_handlers(bot, db, ADMIN_ID)
+    return bot
 
 
-while True:
-    try:
-        print("Бот запущений...")
-        bot.infinity_polling(timeout=30, long_polling_timeout=10)
-    except Exception as e:
-        print(e)
-        print("Перезапуск через 5 секунд...")
-        time.sleep(5)
+def main() -> None:
+    """Запускає нескінченний цикл polling із автоматичним перезапуском при збоях."""
+    bot = create_bot()
+
+    while True:
+        try:
+            logger.info("Бот запущений...")
+            bot.infinity_polling(timeout=30, long_polling_timeout=10)
+        except KeyboardInterrupt:
+            logger.info("Зупинка бота за запитом користувача.")
+            break
+        except Exception as exc:
+            logger.exception("Помилка polling: %s. Перезапуск через 5 секунд...", exc)
+            time.sleep(5)
+
+
+if __name__ == "__main__":
+    main()

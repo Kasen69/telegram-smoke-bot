@@ -1,35 +1,38 @@
-import os
+"""Обробник команди /support — підтримка проєкту."""
+
+from __future__ import annotations
+
+from typing import Any
+
 from telebot import TeleBot
-from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton
+from telebot.types import InlineKeyboardButton, InlineKeyboardMarkup, Message
+
+from config import SUPPORT_URL
+from data.messages import SUPPORT_MESSAGE, SUPPORT_UNAVAILABLE_MESSAGE
+from handlers.common import track_chat
 
 
-def register(bot: TeleBot, db):
+def register(bot: TeleBot, db: Any) -> None:
+    """Реєструє команду /support."""
+
     @bot.message_handler(commands=["support"])
-    def support(message):
-        support_url = os.getenv("SUPPORT_URL")
+    def support_command(message: Message) -> None:
+        track_chat(db, message)
 
-        if not support_url:
-            bot.reply_to(
-                message,
-                "❌ Підтримка тимчасово недоступна."
-            )
+        if not SUPPORT_URL:
+            bot.reply_to(message, SUPPORT_UNAVAILABLE_MESSAGE)
             return
 
         keyboard = InlineKeyboardMarkup()
         keyboard.add(
             InlineKeyboardButton(
                 "❤️ Підтримати Перекурчика",
-                url=support_url
+                url=SUPPORT_URL,
             )
         )
-
         bot.reply_to(
             message,
-            "❤️ <b>Підтримати Перекурчика</b>\n\n"
-            "Якщо тобі подобається бот і ти хочеш підтримати його розвиток — "
-            "можеш закинути будь-яку суму.\n\n"
-            "💸 Кошти підуть на хостинг та розвиток проєкту.\n\n"
-            "Дякую за підтримку ❤️",
+            SUPPORT_MESSAGE,
             parse_mode="HTML",
-            reply_markup=keyboard
+            reply_markup=keyboard,
         )

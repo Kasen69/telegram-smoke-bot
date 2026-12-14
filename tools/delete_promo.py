@@ -1,18 +1,31 @@
-from database import *
+"""CLI-утиліта для видалення промокоду."""
 
-create_table()
+from __future__ import annotations
 
-code = input("Промокод: ").strip().upper()
+from pathlib import Path
+import sys
 
-conn = get_connection()
-cursor = conn.cursor()
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 
-cursor.execute(
-    "DELETE FROM promo_codes WHERE code = ?",
-    (code,)
-)
+from database.database import create_table, delete_promo
 
-conn.commit()
-conn.close()
 
-print("Промокод видалено.")
+def main() -> None:
+    """Інтерактивно видаляє промокод із бази даних."""
+    create_table()
+
+    code = input("Промокод для видалення: ").strip().upper()
+    if not code:
+        print("Помилка: промокод не може бути порожнім.")
+        return
+
+    if delete_promo(code):
+        print(f"Промокод {code} видалено.")
+    else:
+        print(f"Промокод {code} не знайдено.")
+
+
+if __name__ == "__main__":
+    main()

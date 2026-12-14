@@ -1,13 +1,29 @@
-from database import *
+"""CLI-утиліта для перегляду всіх промокодів."""
 
-create_table()
+from __future__ import annotations
 
-conn = get_connection()
-cursor = conn.cursor()
+from pathlib import Path
+import sys
 
-cursor.execute("SELECT * FROM promo_codes")
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 
-for promo in cursor.fetchall():
-    print(promo["code"], "-", promo["type"])
+from database.database import create_table, get_all_promos
 
-conn.close()
+
+def main() -> None:
+    """Виводить список усіх промокодів у базі даних."""
+    create_table()
+
+    promos = get_all_promos()
+    if not promos:
+        print("Промокодів не знайдено.")
+        return
+
+    for promo in promos:
+        print(f"{promo['code']} — {promo['type']}")
+
+
+if __name__ == "__main__":
+    main()

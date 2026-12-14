@@ -1,112 +1,114 @@
-from telebot import TeleBot
-import time
+"""Обробник команди /smoke — підрахунок перекурів, досягнення та рідкісні дропи."""
+
+from __future__ import annotations
+
+import html
 import random
-from config import COOLDOWN
-from achievements.achievements import ACHIEVEMENTS
+import time
+from typing import Any
+
+from telebot import TeleBot
+from telebot.types import Message
+
+from config import COOLDOWN, GOLDEN_CIGARETTE_CHANCE
+from data.achievements import ACHIEVEMENTS
+from data.messages import (
+    GOLDEN_CIGARETTE_DROP_MESSAGE,
+    THOUSAND_SMOKES_ACHIEVEMENT_MESSAGE,
+)
+from handlers.common import ensure_user, get_username, track_chat
 
 
-def register(bot: TeleBot, db):
+def _format_wait_time(remaining_seconds: int) -> str:
+    """Форматує залишок часу очікування у зручний для читання вигляд."""
+    if remaining_seconds >= 300:
+        return f"{remaining_seconds // 60} хв"
+
+    minutes, seconds = divmod(remaining_seconds, 60)
+    if minutes > 0:
+        return f"{minutes} хв {seconds} сек"
+    return f"{seconds} сек"
+
+
+def _check_achievements(
+    bot: TeleBot,
+    db: Any,
+    message: Message,
+    user_id: int,
+    smoke_count: int,
+    current_time: float,
+) -> None:
+    """Перевіряє та розблоковує досягнення за досягнуту кількість перекурів."""
+    for achievement_id, achievement in ACHIEVEMENTS.items():
+        if smoke_count < achievement["smokes"]:
+            continue
+
+        unlocked = db.unlock_achievement(user_id, achievement_id, current_time)
+        if not unlocked:
+            continue
+
+        if achievement_id == "thousand_smokes":
+            bot.reply_to(
+                message,
+                THOUSAND_SMOKES_ACHIEVEMENT_MESSAGE,
+                parse_mode="HTML",
+            )
+        else:
+            name = html.escape(achievement["name"])
+            description = html.escape(achievement["description"])
+            bot.reply_to(
+                message,
+                f"🏆 <b>НОВЕ ДОСЯГНЕННЯ!</b>\n\n{name}\n{description}",
+                parse_mode="HTML",
+            )
+
+
+def _try_drop_golden_cigarette(
+    bot: TeleBot,
+    db: Any,
+    message: Message,
+    user_id: int,
+) -> None:
+    """Розігрує шанс випадіння рідкісного предмета після перекуру."""
+    if random.random() >= GOLDEN_CIGARETTE_CHANCE:
+        return
+
+    db.add_item(user_id, "golden_cigarette", 1)
+    bot.reply_to(
+        message,
+        GOLDEN_CIGARETTE_DROP_MESSAGE,
+        parse_mode="HTML",
+    )
+
+
+def register(bot: TeleBot, db: Any) -> None:
+    """Реєструє команду /smoke."""
+
     @bot.message_handler(commands=["smoke"])
-    def smoke(message):
-        user_id = message.from_user.id
-        username = message.from_user.first_name or "Без імені"
+    def smoke_command(message: Message) -> None:
+        track_chat(db, message)
 
-        db.add_chat(
-            message.chat.id,
-            message.chat.type
+        user_id = message.from_user.id
+        username = get_username(message)
+        user = ensure_user(db, message)
+        current_time = time.time()
+        elapsed = current_time - user["last_smoke"]
+
+        if elapsed < COOLDOWN:
+            wait_time = _format_wait_time(int(COOLDOWN - elapsed))
+            bot.reply_to(
+                message,
+                f"❌ {username}, ще рано.\n⏳ Зачекай приблизно {wait_time}.",
+            )
+            return
+
+        new_count = user["smokes"] + 1
+        db.update_smoke(user_id, new_count, current_time)
+
+        bot.reply_to(
+            message,
+            f"✅ {username}, ти покурив!\n🚬 Всього перекурів: {new_count}",
         )
 
-        current_time = time.time()
-
-        user = db.get_user(user_id)
-
-        if user is None:
-            db.add_user(user_id, username)
-
-        db.update_username(user_id, username)
-        user = db.get_user(user_id)
-
-        if current_time - user["last_smoke"] >= COOLDOWN:
-            new_count = user["smokes"] + 1
-
-            db.update_smoke(
-                user_id,
-                new_count,
-                current_time
-            )
-
-            bot.reply_to(
-                message,
-                f"✅ {username}, ти покурив!\n"
-                f"🚬 Всього перекурів: {new_count}"
-            )
-
-            # Перевірка досягнень
-            for achievement_id, achievement in ACHIEVEMENTS.items():
-                if new_count >= achievement["smokes"]:
-                    unlocked = db.unlock_achievement(
-                        user_id,
-                        achievement_id,
-                        current_time
-                    )
-
-                    if unlocked:
-                        if achievement_id == "thousand_smokes":
-                            bot.reply_to(
-                                message,
-                                "🏆 <b>НОВЕ ДОСЯГНЕННЯ!</b>\n\n"
-                                "☠️ <b>Легенда перекурів</b>\n\n"
-                                "🚬 1000 перекурів.\n\n"
-                                "Ми не знаємо, пишатися цим чи хвилюватися.\n"
-                                "Але це сталося.",
-                                parse_mode="HTML"
-                            )
-
-                        else:
-                            bot.reply_to(
-                                message,
-                                "🏆 <b>НОВЕ ДОСЯГНЕННЯ!</b>\n\n"
-                                f"{achievement['name']}\n"
-                                f"{achievement['description']}",
-                                parse_mode="HTML"
-                            )
-                        # Шанс випадіння золотої сигарети — 0.1%
-                        if random.random() < 0.001:
-                            db.add_item(
-                                user_id,
-                                "golden_cigarette",
-                                1
-                            )
-
-                            bot.reply_to(
-                                message,
-                                "✨ <b>ЩО ЦЕ БУЛО?</b>\n\n"
-                                "Після перекуру ти помітив щось дивне...\n\n"
-                                "🚬 <b>Золота сигарета</b>\n\n"
-                                "🟡 Легендарний предмет\n"
-                                "🎲 Шанс випадіння: <b>0,1%</b>\n\n"
-                                "Предмет додано в /inventory.",
-                                parse_mode="HTML"
-                            )
-
-        else:
-            remaining_seconds = int(
-                COOLDOWN - (current_time - user["last_smoke"])
-            )
-
-            if remaining_seconds >= 300:
-                wait_time = f"{remaining_seconds // 60} хв"
-            else:
-                minutes = remaining_seconds // 60
-                seconds = remaining_seconds % 60
-
-                if minutes > 0:
-                    wait_time = f"{minutes} хв {seconds} сек"
-                else:
-                    wait_time = f"{seconds} сек"
-
-            bot.reply_to(
-                message,
-                f"❌ {username}, ще рано.\n"
-                f"⏳ Зачекай приблизно {wait_time}."
-            )
+        _check_achievements(bot, db, message, user_id, new_count, current_time)
+        _try_drop_golden_cigarette(bot, db, message, user_id)

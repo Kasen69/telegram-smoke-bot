@@ -1,28 +1,28 @@
+"""Обробник команди /help — посилання на посібник користувача."""
+
+from __future__ import annotations
+
+from typing import Any
+
 from telebot import TeleBot
-from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton
+from telebot.types import InlineKeyboardButton, InlineKeyboardMarkup, Message
+
+from config import GUIDE_URL
+from handlers.common import track_chat
 
 
-GUIDE_URL = "https://telegra.ph/Pos%D1%96bnik-Perekurchika-10-09"
+def register(bot: TeleBot, db: Any) -> None:
+    """Реєструє команду /help."""
 
-
-def register(bot: TeleBot, db):
     @bot.message_handler(commands=["help"])
-    def help_command(message):
-        db.add_chat(
-            message.chat.id,
-            message.chat.type
-        )
+    def help_command(message: Message) -> None:
+        track_chat(db, message)
 
         keyboard = InlineKeyboardMarkup()
         keyboard.add(
             InlineKeyboardButton(
                 "📖 Посібник Перекурчика",
-                url=GUIDE_URL
+                url=GUIDE_URL,
             )
         )
-
-        bot.reply_to(
-        message,
-        "👇",
-        reply_markup=keyboard
-        )
+        bot.reply_to(message, "👇", reply_markup=keyboard)

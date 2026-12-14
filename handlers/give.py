@@ -1,48 +1,79 @@
+"""Обробник команди /give — видача предметів адміністратором."""
+
+from __future__ import annotations
+
+import html
+from typing import Any
+
 from telebot import TeleBot
-from items.items import ITEMS
+from telebot.types import Message
 
-ADMIN_ID = 879144294
+from data.items import ITEMS
+from handlers.common import is_admin
 
-def register(bot: TeleBot, db):
-    @bot.message_handler(commands=['give'])
-    def give(message):
-        
-        if message.from_user.id != ADMIN_ID:
+
+def _build_usage_text() -> str:
+    """Формує підказку щодо використання команди та список доступних предметів."""
+    items_list = "\n".join(
+        f"• <code>{html.escape(item_id)}</code> — {html.escape(info['name'])}"
+        for item_id, info in ITEMS.items()
+    )
+    return (
+        "❌ <b>Використання:</b>\n"
+        "<code>/give [ID користувача] [ID предмета] [кількість]</code>\n\n"
+        f"📦 <b>Доступні предмети:</b>\n{items_list}"
+    )
+
+
+def register(bot: TeleBot, db: Any, admin_id: int) -> None:
+    """Реєструє команду /give."""
+
+    @bot.message_handler(commands=["give"])
+    def give_command(message: Message) -> None:
+        if not is_admin(message, admin_id):
             return
 
-        items_list = "\n".join([f"• `{item_id}` — {info['name']}" for item_id, info in ITEMS.items()])
-        usage_text = (
-            f"❌ **Використання:**\n`/give [ID користувача] [ID предмета] [кількість]`\n\n"
-            f"📦 **Доступні предмети:**\n{items_list}"
-        )
+        usage_text = _build_usage_text()
+        args = (message.text or "").split()
 
-        args = message.text.split()
-        
         if len(args) != 4:
-            bot.reply_to(message, usage_text, parse_mode="Markdown")
+            bot.reply_to(message, usage_text, parse_mode="HTML")
             return
 
         try:
-            user_id = int(args[1])
-            item = args[2].lower()
+            target_user_id = int(args[1])
+            item_id = args[2].lower()
             amount = int(args[3])
         except ValueError:
-            bot.reply_to(message, "❌ **Помилка:** ID та кількість повинні бути числами.", parse_mode="Markdown")
+            bot.reply_to(
+                message,
+                "❌ <b>Помилка:</b> ID та кількість повинні бути числами.",
+                parse_mode="HTML",
+            )
             return
 
-        if item not in ITEMS:
-            bot.reply_to(message, f"❌ **Помилка:** Предмета `{item}` не існує.\n\n{usage_text}", parse_mode="Markdown")
+        if item_id not in ITEMS:
+            safe_item = html.escape(item_id)
+            bot.reply_to(
+                message,
+                f"❌ <b>Помилка:</b> Предмета <code>{safe_item}</code> не існує.\n\n{usage_text}",
+                parse_mode="HTML",
+            )
             return
 
         if amount <= 0:
-            bot.reply_to(message, "❌ **Помилка:** Кількість повинна бути більшою за 0.", parse_mode="Markdown")
+            bot.reply_to(
+                message,
+                "❌ <b>Помилка:</b> Кількість повинна бути більшою за 0.",
+                parse_mode="HTML",
+            )
             return
 
-        db.add_item(user_id, item, amount)
-        
-        item_name = ITEMS[item]['name']
+        db.add_item(target_user_id, item_id, amount)
+        item_name = html.escape(ITEMS[item_id]["name"])
         bot.reply_to(
-            message, 
-            f"✅ Користувачу `{user_id}` успішно видано **{item_name}** ({amount} шт.).", 
-            parse_mode="Markdown"
+            message,
+            f"✅ Користувачу <code>{target_user_id}</code> успішно видано "
+            f"<b>{item_name}</b> ({amount} шт.).",
+            parse_mode="HTML",
         )

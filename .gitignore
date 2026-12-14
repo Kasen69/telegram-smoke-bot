@@ -1,8 +1,12 @@
 __pycache__/
-*.pyc
+*.py[cod]
 .env
-smokes.db
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
 venv/
 .venv/
 .idea/
 .vscode/
+.DS_Store

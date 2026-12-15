@@ -69,8 +69,30 @@ def register(bot: TeleBot, db: Any, admin_id: int) -> None:
             )
             return
 
+        item_info = ITEMS[item_id]
+        item_name = html.escape(item_info["name"])
+        max_amount = item_info.get("max_amount")
+
+        if max_amount is not None:
+            if amount > max_amount:
+                bot.reply_to(
+                    message,
+                    f"❌ <b>Помилка:</b> Предмет <b>{item_name}</b> має ліміт "
+                    f"<b>{max_amount} шт.</b> на одного гравця.",
+                    parse_mode="HTML",
+                )
+                return
+
+            if max_amount == 1 and db.has_item(target_user_id, item_id):
+                bot.reply_to(
+                    message,
+                    f"ℹ️ Користувач <code>{target_user_id}</code> вже має "
+                    f"<b>{item_name}</b> (максимум 1 шт.).",
+                    parse_mode="HTML",
+                )
+                return
+
         db.add_item(target_user_id, item_id, amount)
-        item_name = html.escape(ITEMS[item_id]["name"])
         bot.reply_to(
             message,
             f"✅ Користувачу <code>{target_user_id}</code> успішно видано "

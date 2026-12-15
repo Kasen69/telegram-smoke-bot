@@ -28,7 +28,11 @@ def register(bot: TeleBot, db: Any) -> None:
             info = ITEMS.get(item["item_id"])
             if info is None:
                 continue
-            lines.append(f"{info['name']} ×{item['amount']}")
+            if info.get("item_type") == "passive":
+                lines.append(f"{info['name']} ×{item['amount']} (пасивний)")
+                lines.append(f"└ {info['description']}")
+            else:
+                lines.append(f"{info['name']} ×{item['amount']}")
 
         if len(lines) == 1:
             bot.reply_to(message, "🎒 Інвентар порожній.")

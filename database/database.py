@@ -4,11 +4,14 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 import sqlite3
+import time
 from typing import Any, Iterator
 
-from config import DB_PATH
+from config import DB_PATH, POCKET_CHRONOMETER_TOP_RANK
+from data.items import ITEMS, POCKET_CHRONOMETER_ID
 
 DB_NAME = DB_PATH
+TOP_CHRONOMETER_MIGRATION_NAME = "grant_pocket_chronometer_top3"
 
 
 @contextmanager
@@ -93,6 +96,15 @@ def create_table() -> None:
                 achievement_id TEXT,
                 unlocked_at REAL,
                 PRIMARY KEY (user_id, achievement_id)
+            )
+            """
+        )
+
+        cursor.execute(
+            """
+            CREATE TABLE IF NOT EXISTS schema_migrations (
+                name TEXT PRIMARY KEY,
+                applied_at REAL NOT NULL
             )
             """
         )
@@ -314,8 +326,53 @@ def get_inventory(user_id: int) -> list[sqlite3.Row]:
         return cursor.fetchall()
 
 
+def has_item(user_id: int, item_id: str) -> bool:
+    """Перевіряє, чи є в інвентарі користувача вказаний предмет."""
+    with get_connection() as conn:
+        cursor = conn.execute(
+            """
+            SELECT 1
+            FROM inventory
+            WHERE user_id = ? AND item_id = ? AND amount > 0
+            """,
+            (user_id, item_id),
+        )
+        return cursor.fetchone() is not None
+
+
+def add_unique_item(user_id: int, item_id: str) -> bool:
+    """Додає унікальний предмет (макс. 1 шт.). Повертає True, якщо видано вперше."""
+    with get_connection() as conn:
+        cursor = conn.execute(
+            """
+            INSERT OR IGNORE INTO inventory (user_id, item_id, amount)
+            VALUES (?, ?, 1)
+            """,
+            (user_id, item_id),
+        )
+        return cursor.rowcount > 0
+
+
 def add_item(user_id: int, item_id: str, amount: int = 1) -> None:
-    """Додає вказану кількість предмета до інвентарю користувача."""
+    """Додає вказану кількість предмета до інвентарю користувача з урахуванням ліміту."""
+    if amount <= 0:
+        return
+
+    max_amount = ITEMS.get(item_id, {}).get("max_amount")
+    if max_amount is not None:
+        capped_amount = min(amount, max_amount)
+        with get_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO inventory (user_id, item_id, amount)
+                VALUES (?, ?, ?)
+                ON CONFLICT(user_id, item_id)
+                DO UPDATE SET amount = MIN(amount + excluded.amount, ?)
+                """,
+                (user_id, item_id, capped_amount, max_amount),
+            )
+        return
+
     with get_connection() as conn:
         conn.execute(
             """
@@ -326,6 +383,50 @@ def add_item(user_id: int, item_id: str, amount: int = 1) -> None:
             """,
             (user_id, item_id, amount),
         )
+
+
+def migrate_top_chronometer(limit: int = POCKET_CHRONOMETER_TOP_RANK) -> list[int]:
+    """Одноразова міграція: видає «Кишеньковий хронометр» поточним лідерам Топ-3."""
+    with get_connection() as conn:
+        already_applied = conn.execute(
+            "SELECT 1 FROM schema_migrations WHERE name = ?",
+            (TOP_CHRONOMETER_MIGRATION_NAME,),
+        ).fetchone()
+        if already_applied is not None:
+            return []
+
+        top_rows = conn.execute(
+            """
+            SELECT user_id
+            FROM users
+            WHERE smokes > 0
+            ORDER BY smokes DESC
+            LIMIT ?
+            """,
+            (limit,),
+        ).fetchall()
+
+        awarded_user_ids: list[int] = []
+        for row in top_rows:
+            user_id = int(row["user_id"])
+            cursor = conn.execute(
+                """
+                INSERT OR IGNORE INTO inventory (user_id, item_id, amount)
+                VALUES (?, ?, 1)
+                """,
+                (user_id, POCKET_CHRONOMETER_ID),
+            )
+            if cursor.rowcount > 0:
+                awarded_user_ids.append(user_id)
+
+        conn.execute(
+            """
+            INSERT INTO schema_migrations (name, applied_at)
+            VALUES (?, ?)
+            """,
+            (TOP_CHRONOMETER_MIGRATION_NAME, time.time()),
+        )
+        return awarded_user_ids
 
 
 def unlock_achievement(

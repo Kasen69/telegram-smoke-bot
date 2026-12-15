@@ -31,6 +31,9 @@ def require_token() -> str:
 ADMIN_ID: int = _get_int_env("ADMIN_ID", 0)
 COOLDOWN: int = _get_int_env("COOLDOWN", 3600)  # 1 година за замовчуванням
 GOLDEN_CIGARETTE_CHANCE: float = 0.001  # 0.1% шанс випадіння за перекур
+POCKET_CHRONOMETER_CHANCE: float = 0.01  # 1% шанс випадіння за перекур
+POCKET_CHRONOMETER_CD_REDUCTION: int = 300  # Зменшення КД на 5 хвилин (300 сек)
+POCKET_CHRONOMETER_TOP_RANK: int = 3  # Поріг рейтингу для нагороди Топ-3
 
 DB_PATH: str = os.getenv("DB_PATH") or (
     "/workspace/data/smokes.db"

@@ -22,6 +22,13 @@ def create_bot() -> telebot.TeleBot:
     """Ініціалізує базу даних, екземпляр бота та реєструє обробники."""
     token = require_token()
     db.create_table()
+    awarded = db.migrate_top_chronometer()
+    if awarded:
+        logger.info(
+            "Міграція Топ-3: видано «Кишеньковий хронометр» %d гравцям (%s).",
+            len(awarded),
+            awarded,
+        )
 
     bot = telebot.TeleBot(token)
     register_handlers(bot, db, ADMIN_ID)

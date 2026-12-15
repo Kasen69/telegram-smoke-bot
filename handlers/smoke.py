@@ -10,13 +10,34 @@ from typing import Any
 from telebot import TeleBot
 from telebot.types import Message
 
-from config import COOLDOWN, GOLDEN_CIGARETTE_CHANCE
+from config import (
+    COOLDOWN,
+    GOLDEN_CIGARETTE_CHANCE,
+    POCKET_CHRONOMETER_CD_REDUCTION,
+    POCKET_CHRONOMETER_CHANCE,
+    POCKET_CHRONOMETER_TOP_RANK,
+)
 from data.achievements import ACHIEVEMENTS
+from data.items import ITEMS, POCKET_CHRONOMETER_ID
 from data.messages import (
     GOLDEN_CIGARETTE_DROP_MESSAGE,
+    POCKET_CHRONOMETER_DROP_MESSAGE,
+    POCKET_CHRONOMETER_TOP_MESSAGE,
     THOUSAND_SMOKES_ACHIEVEMENT_MESSAGE,
 )
 from handlers.common import ensure_user, get_username, track_chat
+
+
+def _get_user_cooldown(db: Any, user_id: int, base_cooldown: int = COOLDOWN) -> int:
+    """Обчислює ефективний час очікування (КД) гравця з урахуванням пасивних предметів."""
+    cooldown = base_cooldown
+    if db.has_item(user_id, POCKET_CHRONOMETER_ID):
+        reduction = ITEMS[POCKET_CHRONOMETER_ID].get(
+            "cooldown_reduction",
+            POCKET_CHRONOMETER_CD_REDUCTION,
+        )
+        cooldown -= reduction
+    return max(0, cooldown)
 
 
 def _format_wait_time(remaining_seconds: int) -> str:
@@ -63,6 +84,30 @@ def _check_achievements(
             )
 
 
+def _check_top_chronometer_reward(
+    bot: TeleBot,
+    db: Any,
+    message: Message,
+    user_id: int,
+) -> bool:
+    """Видає «Кишеньковий хронометр» гравцю при потраплянні в Топ-3 рейтингу."""
+    if db.has_item(user_id, POCKET_CHRONOMETER_ID):
+        return False
+
+    if db.get_user_rank(user_id) > POCKET_CHRONOMETER_TOP_RANK:
+        return False
+
+    if not db.add_unique_item(user_id, POCKET_CHRONOMETER_ID):
+        return False
+
+    bot.reply_to(
+        message,
+        POCKET_CHRONOMETER_TOP_MESSAGE,
+        parse_mode="HTML",
+    )
+    return True
+
+
 def _try_drop_golden_cigarette(
     bot: TeleBot,
     db: Any,
@@ -81,6 +126,30 @@ def _try_drop_golden_cigarette(
     )
 
 
+def _try_drop_pocket_chronometer(
+    bot: TeleBot,
+    db: Any,
+    message: Message,
+    user_id: int,
+) -> bool:
+    """Розігрує 1% шанс випадіння «Кишенькового хронометра», якщо його ще немає в інвентарі."""
+    if db.has_item(user_id, POCKET_CHRONOMETER_ID):
+        return False
+
+    if random.random() >= POCKET_CHRONOMETER_CHANCE:
+        return False
+
+    if not db.add_unique_item(user_id, POCKET_CHRONOMETER_ID):
+        return False
+
+    bot.reply_to(
+        message,
+        POCKET_CHRONOMETER_DROP_MESSAGE,
+        parse_mode="HTML",
+    )
+    return True
+
+
 def register(bot: TeleBot, db: Any) -> None:
     """Реєструє команду /smoke."""
 
@@ -93,9 +162,11 @@ def register(bot: TeleBot, db: Any) -> None:
         user = ensure_user(db, message)
         current_time = time.time()
         elapsed = current_time - user["last_smoke"]
+        user_cooldown = _get_user_cooldown(db, user_id)
 
-        if elapsed < COOLDOWN:
-            wait_time = _format_wait_time(int(COOLDOWN - elapsed))
+        if elapsed < user_cooldown:
+            remaining_seconds = max(1, int(user_cooldown - elapsed))
+            wait_time = _format_wait_time(remaining_seconds)
             bot.reply_to(
                 message,
                 f"❌ {username}, ще рано.\n⏳ Зачекай приблизно {wait_time}.",
@@ -111,4 +182,6 @@ def register(bot: TeleBot, db: Any) -> None:
         )
 
         _check_achievements(bot, db, message, user_id, new_count, current_time)
+        _check_top_chronometer_reward(bot, db, message, user_id)
         _try_drop_golden_cigarette(bot, db, message, user_id)
+        _try_drop_pocket_chronometer(bot, db, message, user_id)

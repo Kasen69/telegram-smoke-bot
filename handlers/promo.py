@@ -7,7 +7,7 @@ from typing import Any
 from telebot import TeleBot
 from telebot.types import Message
 
-from data.messages import REGISTER_REQUIRED_MESSAGE
+from game_data.messages import REGISTER_REQUIRED_MESSAGE
 from handlers.common import track_chat
 
 

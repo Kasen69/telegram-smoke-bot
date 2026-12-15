@@ -8,7 +8,7 @@ from telebot import TeleBot
 from telebot.types import InlineKeyboardButton, InlineKeyboardMarkup, Message
 
 from config import SUPPORT_URL
-from data.messages import SUPPORT_MESSAGE, SUPPORT_UNAVAILABLE_MESSAGE
+from game_data.messages import SUPPORT_MESSAGE, SUPPORT_UNAVAILABLE_MESSAGE
 from handlers.common import track_chat
 
 

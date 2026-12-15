@@ -8,7 +8,7 @@ import time
 from typing import Any, Iterator
 
 from config import DB_PATH, POCKET_CHRONOMETER_TOP_RANK
-from data.items import ITEMS, POCKET_CHRONOMETER_ID
+from game_data.items import ITEMS, POCKET_CHRONOMETER_ID
 
 DB_NAME = DB_PATH
 TOP_CHRONOMETER_MIGRATION_NAME = "grant_pocket_chronometer_top3"

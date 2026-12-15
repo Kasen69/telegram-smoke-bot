@@ -17,9 +17,9 @@ from config import (
     POCKET_CHRONOMETER_CHANCE,
     POCKET_CHRONOMETER_TOP_RANK,
 )
-from data.achievements import ACHIEVEMENTS
-from data.items import ITEMS, POCKET_CHRONOMETER_ID
-from data.messages import (
+from game_data.achievements import ACHIEVEMENTS
+from game_data.items import ITEMS, POCKET_CHRONOMETER_ID
+from game_data.messages import (
     GOLDEN_CIGARETTE_DROP_MESSAGE,
     POCKET_CHRONOMETER_DROP_MESSAGE,
     POCKET_CHRONOMETER_TOP_MESSAGE,

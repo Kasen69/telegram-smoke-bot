@@ -47,3 +47,13 @@ GUIDE_URL: str = os.getenv(
     "https://telegra.ph/Pos%D1%96bnik-Perekurchika-10-09",
 )
 BOT_URL: str = os.getenv("BOT_URL", "https://t.me/perekurbot69")
+
+GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "").strip()
+GEMINI_MODEL: str = (
+    os.getenv("GEMINI_MODEL", "gemini-2.5-flash-lite").strip()
+    or "gemini-2.5-flash-lite"
+)
+AI_COOLDOWN_SECONDS: int = _get_int_env("AI_COOLDOWN_SECONDS", 45)
+AI_DAILY_LIMIT_PER_USER: int = _get_int_env("AI_DAILY_LIMIT_PER_USER", 15)
+AI_MAX_OUTPUT_TOKENS: int = _get_int_env("AI_MAX_OUTPUT_TOKENS", 280)
+AI_TIMEOUT_SECONDS: int = _get_int_env("AI_TIMEOUT_SECONDS", 20)

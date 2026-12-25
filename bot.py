@@ -10,6 +10,7 @@ import telebot
 from config import ADMIN_ID, require_token
 import database.database as db
 from handlers import register_handlers
+from services.ai_service import create_ai_service
 
 logging.basicConfig(
     level=logging.INFO,
@@ -30,8 +31,12 @@ def create_bot() -> telebot.TeleBot:
             awarded,
         )
 
+    ai_service = create_ai_service()
+    if not ai_service.is_enabled:
+        logger.info("GEMINI_API_KEY не заданий — ШІ-функція /ask тимчасово вимкнена.")
+
     bot = telebot.TeleBot(token)
-    register_handlers(bot, db, ADMIN_ID)
+    register_handlers(bot, db, ADMIN_ID, ai_service=ai_service)
     return bot
 
 

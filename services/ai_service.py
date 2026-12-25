@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 import logging
@@ -33,10 +34,15 @@ logger = logging.getLogger(__name__)
 
 MAX_PROMPT_LENGTH = 1000
 MAX_RESPONSE_LENGTH = 1200
+MAX_HISTORY_MESSAGES = 8  # До 4 повних пар (користувач + бот) у гілці діалогу
+MAX_TRACKED_THREADS = 200
+MAX_QUOTED_TEXT_LENGTH = 500
+THREAD_TTL_SECONDS = 3600  # Контекст гілки зберігається 1 годину
 
 SYSTEM_PROMPT = (
     "Ти — «Перекурчик», дружній і дотепний Telegram-бот для чату друзів. "
     "Відповідай завжди українською мовою, коротко й по суті — 2–4 речення. "
+    "Якщо це продовження діалогу, враховуй попередні репліки розмови й відповідай природно. "
     "Додавай легкий невимушений гумор, але без токсичності, образ, моралізаторства "
     "та довгих простирадл тексту. Не використовуй складну Markdown-розмітку чи таблиці — "
     "пиши простим живим текстом для Telegram."
@@ -58,6 +64,15 @@ class AIResult:
     text: str
     retry_after: int = 0
     daily_remaining: int = 0
+    history: tuple[tuple[str, str], ...] = ()
+
+
+@dataclass
+class _ThreadEntry:
+    """Збережена історія однієї гілки діалогу за ID повідомлення бота."""
+
+    turns: tuple[tuple[str, str], ...]
+    updated_at: float
 
 
 @dataclass
@@ -131,6 +146,7 @@ class AIService:
         self._time_func = time_func
         self._lock = threading.Lock()
         self._usage: dict[int, _UserUsage] = {}
+        self._threads: OrderedDict[tuple[int, int], _ThreadEntry] = OrderedDict()
 
     @property
     def is_enabled(self) -> bool:
@@ -186,7 +202,82 @@ class AIService:
             if usage is not None and usage.day == request_day and usage.daily_count > 0:
                 usage.daily_count -= 1
 
-    def ask(self, user_id: int, prompt: str) -> AIResult:
+    def _build_contents(
+        self,
+        prior_turns: tuple[tuple[str, str], ...],
+        user_turn_text: str,
+    ) -> Any:
+        """Формує `contents` для одиночного або багатоходового запиту до Gemini."""
+        if not prior_turns:
+            return user_turn_text
+
+        all_turns = (*prior_turns, ("user", user_turn_text))
+        try:
+            from google.genai import types
+        except ImportError:
+            return [
+                {"role": role, "parts": [{"text": text}]}
+                for role, text in all_turns
+            ]
+
+        return [
+            types.Content(
+                role=role,
+                parts=[types.Part.from_text(text=text)],
+            )
+            for role, text in all_turns
+        ]
+
+    def _get_thread_history(
+        self,
+        chat_id: int | None,
+        reply_to_message_id: int | None,
+        now: float,
+    ) -> tuple[tuple[str, str], ...]:
+        """Повертає збережену історію діалогу для повідомлення бота або порожній кортеж."""
+        if chat_id is None or reply_to_message_id is None:
+            return ()
+
+        key = (chat_id, reply_to_message_id)
+        entry = self._threads.get(key)
+        if entry is None:
+            return ()
+
+        if now - entry.updated_at > THREAD_TTL_SECONDS:
+            self._threads.pop(key, None)
+            return ()
+
+        self._threads.move_to_end(key)
+        return entry.turns
+
+    def save_thread(
+        self,
+        chat_id: int,
+        bot_message_id: int,
+        turns: tuple[tuple[str, str], ...],
+    ) -> None:
+        """Зберігає історію гілки діалогу, прив'язану до ID надісланого повідомлення бота."""
+        if not turns:
+            return
+
+        trimmed = turns[-MAX_HISTORY_MESSAGES:]
+        key = (chat_id, bot_message_id)
+        with self._lock:
+            now = self._time_func()
+            self._threads[key] = _ThreadEntry(turns=trimmed, updated_at=now)
+            self._threads.move_to_end(key)
+            while len(self._threads) > MAX_TRACKED_THREADS:
+                self._threads.popitem(last=False)
+
+    def ask(
+        self,
+        user_id: int,
+        prompt: str,
+        *,
+        chat_id: int | None = None,
+        reply_to_message_id: int | None = None,
+        reply_to_text: str | None = None,
+    ) -> AIResult:
         """Перевіряє ліміти, виконує запит до Gemini API та повертає безпечну відповідь."""
         if not self.is_enabled:
             return AIResult(status="disabled", text=AI_DISABLED_MESSAGE)
@@ -231,15 +322,27 @@ class AIService:
                         daily_remaining=remaining,
                     )
 
+            prior_turns = self._get_thread_history(chat_id, reply_to_message_id, now)
             usage.last_request_ts = now
             usage.daily_count += 1
             daily_remaining = max(0, self.daily_limit - usage.daily_count)
+
+        user_turn_text = cleaned_prompt
+        if not prior_turns and reply_to_text:
+            quoted = reply_to_text.strip()[:MAX_QUOTED_TEXT_LENGTH]
+            if quoted:
+                user_turn_text = (
+                    f"Контекст (твоє попереднє повідомлення): «{quoted}»\n\n"
+                    f"Відповідь користувача: {cleaned_prompt}"
+                )
+
+        contents = self._build_contents(prior_turns, user_turn_text)
 
         try:
             client = self._get_client()
             response = client.models.generate_content(
                 model=self.model,
-                contents=cleaned_prompt,
+                contents=contents,
                 config=self._build_generate_config(),
             )
             raw_text = getattr(response, "text", None) or ""
@@ -273,10 +376,14 @@ class AIService:
                 daily_remaining=restored_remaining,
             )
 
+        updated_history = (*prior_turns, ("user", user_turn_text), ("model", answer))[
+            -MAX_HISTORY_MESSAGES:
+        ]
         return AIResult(
             status="ok",
             text=answer,
             daily_remaining=daily_remaining,
+            history=updated_history,
         )
 
 

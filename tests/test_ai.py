@@ -18,8 +18,10 @@ from game_data.messages import (
 import handlers.ai as ai_handler
 from services.ai_service import (
     AIService,
+    MAX_HISTORY_MESSAGES,
     MAX_PROMPT_LENGTH,
     SYSTEM_PROMPT,
+    THREAD_TTL_SECONDS,
     sanitize_response,
 )
 
@@ -45,7 +47,9 @@ class FakeBot:
         self.command_handlers: dict[str, object] = {}
         self.func_handlers: list[tuple[object, object]] = []
         self.replies: list[str] = []
+        self.sent_messages: list[SimpleNamespace] = []
         self.chat_actions: list[tuple[int, str]] = []
+        self._next_message_id = 500
 
     def get_me(self) -> SimpleNamespace:
         return SimpleNamespace(id=self.bot_id, is_bot=True)
@@ -61,8 +65,17 @@ class FakeBot:
 
         return decorator
 
-    def reply_to(self, message, text: str, **kwargs) -> None:
+    def reply_to(self, message, text: str, **kwargs) -> SimpleNamespace:
         self.replies.append(text)
+        msg_id = self._next_message_id
+        self._next_message_id += 1
+        sent = SimpleNamespace(
+            message_id=msg_id,
+            text=text,
+            from_user=SimpleNamespace(id=self.bot_id, is_bot=True),
+        )
+        self.sent_messages.append(sent)
+        return sent
 
     def send_chat_action(self, chat_id: int, action: str) -> None:
         self.chat_actions.append((chat_id, action))
@@ -84,12 +97,16 @@ def make_message(
     chat_id: int = -100500,
     chat_type: str = "supergroup",
     reply_from_id: int | None = None,
+    reply_message_id: int | None = None,
+    reply_text: str | None = None,
     is_bot: bool = False,
 ) -> SimpleNamespace:
     reply_to_message = None
     if reply_from_id is not None:
         reply_to_message = SimpleNamespace(
-            from_user=SimpleNamespace(id=reply_from_id, is_bot=(reply_from_id == 777))
+            message_id=reply_message_id,
+            text=reply_text,
+            from_user=SimpleNamespace(id=reply_from_id, is_bot=(reply_from_id == 777)),
         )
     return SimpleNamespace(
         from_user=SimpleNamespace(id=user_id, first_name="Олег", is_bot=is_bot),
@@ -367,3 +384,149 @@ def test_reply_to_bot_triggers_ai_and_ignores_commands_and_id() -> None:
     ai_handler.register(disabled_bot, db, AIService(api_key=""))
     disabled_predicate, _ = disabled_bot.func_handlers[0]
     assert disabled_predicate(valid_reply) is False
+
+
+def _extract_turns(contents: object) -> list[tuple[str, str]]:
+    """Нормалізує multi-turn `contents` (types.Content або dict) у список (role, text)."""
+    assert isinstance(contents, list)
+    extracted: list[tuple[str, str]] = []
+    for item in contents:
+        if isinstance(item, dict):
+            role = item["role"]
+            text = item["parts"][0]["text"]
+        else:
+            role = item.role
+            text = item.parts[0].text
+        extracted.append((role, text))
+    return extracted
+
+
+def test_reply_continues_multi_turn_dialogue_thread() -> None:
+    clock = FakeClock()
+    client = MagicMock()
+    client.models.generate_content.side_effect = [
+        SimpleNamespace(text="Кава на перекурі додає +10 до настрою."),
+        SimpleNamespace(text="А зелений чай — це коли хочеш виглядати ЗОЖником."),
+        SimpleNamespace(text="Ввечері краще ромашковий, щоб нормально спати."),
+    ]
+    service = AIService(
+        api_key="test-key",
+        cooldown_seconds=0,
+        daily_limit=15,
+        client=client,
+        time_func=clock,
+    )
+
+    bot = FakeBot(bot_id=777)
+    db = FakeDB()
+    ai_handler.register(bot, db, service)
+    ask_cmd = bot.command_handlers["ask"]
+    _, reply_handler = bot.func_handlers[0]
+
+    # Хід 1: /ask у груповому чаті
+    ask_cmd(make_message(user_id=10, text="/ask Чому кава топ?", chat_id=-1001))
+    bot_msg_1 = bot.sent_messages[0]
+
+    # Хід 2: реплай на відповідь бота #1
+    reply_handler(
+        make_message(
+            user_id=10,
+            text="А якщо це зелений чай?",
+            chat_id=-1001,
+            reply_from_id=777,
+            reply_message_id=bot_msg_1.message_id,
+            reply_text=bot_msg_1.text,
+        )
+    )
+    bot_msg_2 = bot.sent_messages[1]
+
+    second_contents = client.models.generate_content.call_args_list[1].kwargs["contents"]
+    assert _extract_turns(second_contents) == [
+        ("user", "Чому кава топ?"),
+        ("model", "Кава на перекурі додає +10 до настрою."),
+        ("user", "А якщо це зелений чай?"),
+    ]
+
+    # Хід 3: реплай на відповідь бота #2 (продовження тієї ж гілки навіть іншим учасником)
+    reply_handler(
+        make_message(
+            user_id=20,
+            text="А що краще ввечері?",
+            chat_id=-1001,
+            reply_from_id=777,
+            reply_message_id=bot_msg_2.message_id,
+            reply_text=bot_msg_2.text,
+        )
+    )
+    third_contents = client.models.generate_content.call_args_list[2].kwargs["contents"]
+    assert _extract_turns(third_contents) == [
+        ("user", "Чому кава топ?"),
+        ("model", "Кава на перекурі додає +10 до настрою."),
+        ("user", "А якщо це зелений чай?"),
+        ("model", "А зелений чай — це коли хочеш виглядати ЗОЖником."),
+        ("user", "А що краще ввечері?"),
+    ]
+
+
+def test_reply_fallback_uses_quoted_text_when_thread_not_in_memory_or_expired() -> None:
+    clock = FakeClock()
+    client = make_mock_client(text="15 перекурів — це вже солідний стаж!")
+    service = AIService(
+        api_key="test-key",
+        cooldown_seconds=0,
+        daily_limit=15,
+        client=client,
+        time_func=clock,
+    )
+
+    # Реплай на старе повідомлення бота, якого немає в RAM (наприклад після рестарту)
+    result = service.ask(
+        user_id=1,
+        prompt="Це багато чи мало?",
+        chat_id=-200,
+        reply_to_message_id=9999,
+        reply_to_text="🚬 Всього перекурів: 15",
+    )
+    assert result.status == "ok"
+    sent_contents = client.models.generate_content.call_args.kwargs["contents"]
+    assert isinstance(sent_contents, str)
+    assert "🚬 Всього перекурів: 15" in sent_contents
+    assert "Це багато чи мало?" in sent_contents
+
+    # Збережемо гілку й перевіримо, що після закінчення TTL вона більше не підтягується
+    service.save_thread(-200, 1234, result.history)
+    clock.advance(THREAD_TTL_SECONDS + 1)
+    after_ttl = service.ask(
+        user_id=1,
+        prompt="А тепер?",
+        chat_id=-200,
+        reply_to_message_id=1234,
+        reply_to_text="Стара відповідь",
+    )
+    assert after_ttl.status == "ok"
+    after_ttl_contents = client.models.generate_content.call_args.kwargs["contents"]
+    assert isinstance(after_ttl_contents, str)
+    assert "Стара відповідь" in after_ttl_contents
+
+
+def test_thread_history_is_trimmed_to_max_messages() -> None:
+    client = make_mock_client(text="Ок!")
+    service = AIService(
+        api_key="test-key",
+        cooldown_seconds=0,
+        daily_limit=50,
+        client=client,
+    )
+
+    msg_id = 1
+    for turn in range(6):
+        res = service.ask(
+            user_id=1,
+            prompt=f"Питання {turn}",
+            chat_id=10,
+            reply_to_message_id=msg_id if turn > 0 else None,
+        )
+        assert res.status == "ok"
+        assert len(res.history) <= MAX_HISTORY_MESSAGES
+        msg_id += 1
+        service.save_thread(10, msg_id, res.history)

@@ -40,16 +40,40 @@ def _reply_with_ai(
     ai_service: AIService,
     message: Message,
     prompt: str,
+    reply_to_bot_message: Any | None = None,
 ) -> None:
-    """Отримує відповідь від `AIService` та безпечно надсилає її користувачу."""
+    """Отримує відповідь від `AIService`, надсилає її та зберігає гілку діалогу."""
     if not message.from_user:
         return
 
     if ai_service.is_enabled and prompt:
         _send_typing_safely(bot, message.chat.id)
 
-    result = ai_service.ask(message.from_user.id, prompt)
-    bot.reply_to(message, result.text)
+    reply_to_message_id = (
+        getattr(reply_to_bot_message, "message_id", None)
+        if reply_to_bot_message is not None
+        else None
+    )
+    reply_to_text = (
+        (
+            getattr(reply_to_bot_message, "text", None)
+            or getattr(reply_to_bot_message, "caption", None)
+        )
+        if reply_to_bot_message is not None
+        else None
+    )
+
+    result = ai_service.ask(
+        message.from_user.id,
+        prompt,
+        chat_id=message.chat.id,
+        reply_to_message_id=reply_to_message_id,
+        reply_to_text=reply_to_text,
+    )
+    sent = bot.reply_to(message, result.text)
+    sent_message_id = getattr(sent, "message_id", None)
+    if result.status == "ok" and sent_message_id is not None and result.history:
+        ai_service.save_thread(message.chat.id, int(sent_message_id), result.history)
 
 
 def register(bot: TeleBot, db: Any, ai_service: AIService) -> None:
@@ -87,6 +111,13 @@ def register(bot: TeleBot, db: Any, ai_service: AIService) -> None:
 
         return None
 
+    def _is_message_from_bot(target_message: Any | None) -> bool:
+        target_user = getattr(target_message, "from_user", None)
+        if target_user is None:
+            return False
+        bot_id = _get_bot_id()
+        return bot_id is not None and target_user.id == bot_id
+
     def _is_reply_to_bot(message: Message) -> bool:
         if not ai_service.is_enabled:
             return False
@@ -100,21 +131,19 @@ def register(bot: TeleBot, db: Any, ai_service: AIService) -> None:
             return False
 
         reply = getattr(message, "reply_to_message", None)
-        reply_user = getattr(reply, "from_user", None)
-        if reply_user is None:
-            return False
-
-        bot_id = _get_bot_id()
-        return bot_id is not None and reply_user.id == bot_id
+        return _is_message_from_bot(reply)
 
     @bot.message_handler(commands=["ask"])
     def ask_command(message: Message) -> None:
         track_chat(db, message)
         prompt = extract_ask_prompt(message.text)
-        _reply_with_ai(bot, ai_service, message, prompt)
+        reply = getattr(message, "reply_to_message", None)
+        reply_to_bot = reply if _is_message_from_bot(reply) else None
+        _reply_with_ai(bot, ai_service, message, prompt, reply_to_bot_message=reply_to_bot)
 
     @bot.message_handler(func=_is_reply_to_bot)
     def reply_to_bot_ai(message: Message) -> None:
         track_chat(db, message)
         prompt = (message.text or "").strip()
-        _reply_with_ai(bot, ai_service, message, prompt)
+        reply = getattr(message, "reply_to_message", None)
+        _reply_with_ai(bot, ai_service, message, prompt, reply_to_bot_message=reply)

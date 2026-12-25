@@ -60,10 +60,20 @@ def register(bot: TeleBot, db: Any, ai_service: AIService) -> None:
         if cached_bot_id["value"] is not None:
             return cached_bot_id["value"]
 
-        bot_user = getattr(bot, "user", None)
-        if bot_user is not None and getattr(bot_user, "id", None) is not None:
-            cached_bot_id["value"] = int(bot_user.id)
-            return cached_bot_id["value"]
+        token = getattr(bot, "token", None)
+        if isinstance(token, str) and ":" in token:
+            prefix = token.split(":", 1)[0]
+            if prefix.isdigit():
+                cached_bot_id["value"] = int(prefix)
+                return cached_bot_id["value"]
+
+        try:
+            bot_user = getattr(bot, "user", None)
+            if bot_user is not None and getattr(bot_user, "id", None) is not None:
+                cached_bot_id["value"] = int(bot_user.id)
+                return cached_bot_id["value"]
+        except Exception:
+            logger.debug("Не вдалося прочитати bot.user для перевірки реплаю.")
 
         get_me = getattr(bot, "get_me", None)
         if callable(get_me):
@@ -74,13 +84,6 @@ def register(bot: TeleBot, db: Any, ai_service: AIService) -> None:
                     return cached_bot_id["value"]
             except Exception:
                 logger.debug("Не вдалося отримати bot.get_me() для перевірки реплаю.")
-
-        token = getattr(bot, "token", None)
-        if isinstance(token, str) and ":" in token:
-            prefix = token.split(":", 1)[0]
-            if prefix.isdigit():
-                cached_bot_id["value"] = int(prefix)
-                return cached_bot_id["value"]
 
         return None
 

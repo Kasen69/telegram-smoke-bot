@@ -175,7 +175,7 @@ def test_successful_response_and_sanitization() -> None:
     client = make_mock_client(text=raw_reply)
     service = AIService(
         api_key="test-key",
-        model="gemini-2.5-flash-lite",
+        model="gemini-3.5-flash-lite",
         max_output_tokens=280,
         daily_limit=15,
         client=client,
@@ -205,7 +205,7 @@ def test_successful_response_and_sanitization() -> None:
 
     client.models.generate_content.assert_called_once()
     call_kwargs = client.models.generate_content.call_args.kwargs
-    assert call_kwargs["model"] == "gemini-2.5-flash-lite"
+    assert call_kwargs["model"] == "gemini-3.5-flash-lite"
     assert call_kwargs["contents"] == "Чому кава смачніша?"
     assert _get_config_value(call_kwargs["config"], "system_instruction") == SYSTEM_PROMPT
     assert _get_config_value(call_kwargs["config"], "max_output_tokens") == 280

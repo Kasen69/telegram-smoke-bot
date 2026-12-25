@@ -50,8 +50,8 @@ BOT_URL: str = os.getenv("BOT_URL", "https://t.me/perekurbot69")
 
 GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "").strip()
 GEMINI_MODEL: str = (
-    os.getenv("GEMINI_MODEL", "gemini-2.5-flash-lite").strip()
-    or "gemini-2.5-flash-lite"
+    os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip()
+    or "gemini-3.5-flash-lite"
 )
 AI_COOLDOWN_SECONDS: int = _get_int_env("AI_COOLDOWN_SECONDS", 45)
 AI_DAILY_LIMIT_PER_USER: int = _get_int_env("AI_DAILY_LIMIT_PER_USER", 15)

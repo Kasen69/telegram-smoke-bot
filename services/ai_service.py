@@ -113,7 +113,7 @@ class AIService:
     def __init__(
         self,
         api_key: str,
-        model: str = "gemini-2.5-flash-lite",
+        model: str = "gemini-3.5-flash-lite",
         cooldown_seconds: int = 45,
         daily_limit: int = 15,
         max_output_tokens: int = 280,
@@ -122,7 +122,7 @@ class AIService:
         time_func: Callable[[], float] = time.time,
     ) -> None:
         self.api_key = (api_key or "").strip()
-        self.model = (model or "gemini-2.5-flash-lite").strip()
+        self.model = (model or "gemini-3.5-flash-lite").strip()
         self.cooldown_seconds = max(0, int(cooldown_seconds))
         self.daily_limit = max(0, int(daily_limit))
         self.max_output_tokens = max(1, int(max_output_tokens))
